@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// retryTransport 注入鉴权头，并对 403 / 网络错误重试。
+// retryTransport 注入鉴权头，并对 403/429（限流）与网络错误重试。
 type retryTransport struct {
 	parent              http.RoundTripper
 	appToken            string
@@ -65,7 +65,7 @@ func (t *retryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		switch resp.StatusCode {
 		case http.StatusOK:
 			return resp, nil
-		case http.StatusForbidden:
+		case http.StatusForbidden, http.StatusTooManyRequests:
 			if rateLimitAttempts >= t.maxRateLimitRetries {
 				return resp, nil
 			}

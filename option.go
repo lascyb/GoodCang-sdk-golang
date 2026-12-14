@@ -37,7 +37,7 @@ func WithUserAgent(ua string) Option {
 	return func(c *Client) { c.userAgent = ua }
 }
 
-// WithMaxRateLimitRetries 设置 HTTP 403 的最大重试次数，默认 5。
+// WithMaxRateLimitRetries 设置 HTTP 403/429（限流）的最大重试次数，默认 5。
 func WithMaxRateLimitRetries(n int) Option {
 	return func(c *Client) {
 		if n >= 0 {
