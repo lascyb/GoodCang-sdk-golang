@@ -56,7 +56,7 @@ func NewClient(appToken, appKey string, opts ...Option) (*Client, error)
 | --- | --- | --- |
 | `WithBaseURL(url)` | 网关地址 | `BaseURLProd` |
 | `WithHTTPClient(hc)` | 替换底层 `*http.Client` | 超时 5 分钟 + 鉴权重试 Transport |
-| `WithTimeout(d)` | 请求超时，复制当前 `http.Client` 后修改 | 5 分钟 |
+| `WithTimeout(d)` | 单次尝试超时（不含 403/429 退避等待） | 5 分钟 |
 | `WithUserAgent(ua)` | User-Agent | `goodcang-sdk-golang` |
 | `WithMaxRateLimitRetries(n)` | HTTP 403/429（限流）最大重试 | 5 |
 | `WithMaxNetworkRetries(n)` | 网络错误最大重试 | 5 |
