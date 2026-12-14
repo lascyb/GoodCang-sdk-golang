@@ -88,6 +88,59 @@ func TestRetryTransportRetries403(t *testing.T) {
 	}
 }
 
+func TestRetryTransportBodyReadableAfterRoundTrip(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, `{"ask":"Success"}`)
+	}))
+	t.Cleanup(srv.Close)
+
+	tr := &retryTransport{
+		parent:              srv.Client().Transport,
+		appToken:            "t",
+		appKey:              "k",
+		maxRateLimitRetries: 0,
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/x", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := tr.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil {
+		t.Fatalf("read body: %v", err)
+	}
+	if string(raw) != `{"ask":"Success"}` {
+		t.Fatalf("body %s", raw)
+	}
+}
+
+func TestDoReadsBodyWithClientTimeout(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"ask":"Success","data":[]}`)
+	}))
+	t.Cleanup(srv.Close)
+
+	c, err := NewClient("tok", "key", WithBaseURL(srv.URL), WithTimeout(time.Minute),
+		WithMaxNetworkRetries(0), WithMaxRateLimitRetries(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resp map[string]any
+	if err := c.Do(context.Background(), "/x", map[string]any{}, &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp["ask"] != "Success" {
+		t.Fatalf("%#v", resp)
+	}
+}
+
 func TestRetryTransportDeadlineDoesNotAbort429Backoff(t *testing.T) {
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -6,15 +6,19 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"sync"
 	"time"
 )
 
 // retryTransport 注入鉴权头，并对 403/429（限流）与网络错误重试。
 //
-// http.Client.Timeout 只约束单次 RoundTrip 尝试，不含限流/网络退避等待，
-// 避免 Sleep 把 deadline 耗尽后重试直接 context deadline exceeded。
+// http.Client.Timeout 只约束单次尝试（含读 body），不含限流/网络退避等待。
 // 调用方显式 cancel 仍会中断等待与后续尝试。
+//
+// 注意：单次尝试的 context 必须在 body Close 之后再 cancel，
+// 否则调用方 ReadAll 会得到 context canceled。
 type retryTransport struct {
 	parent              http.RoundTripper
 	appToken            string
@@ -51,10 +55,10 @@ func (t *retryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 	}
 	base, stop := detachKeepCancel(req.Context())
-	defer stop()
 
 	for {
 		if err := base.Err(); err != nil {
+			stop()
 			return nil, fmt.Errorf("goodcang[%s]: context done: %w", requestID, err)
 		}
 		attemptCtx, cancel := context.WithTimeout(base, attemptTimeout)
@@ -66,38 +70,70 @@ func (t *retryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			rc, err := reqClone.GetBody()
 			if err != nil {
 				cancel()
+				stop()
 				return nil, fmt.Errorf("goodcang[%s]: rebuild body: %w", requestID, err)
 			}
 			reqClone.Body = rc
 		}
 		resp, err := parent.RoundTrip(reqClone)
-		cancel()
 		if err != nil {
+			cancel()
 			if networkAttempts >= t.maxNetworkRetries {
+				stop()
 				return nil, fmt.Errorf("goodcang[%s]: network error after %d retries: %w", requestID, networkAttempts, err)
 			}
 			networkAttempts++
 			if err := sleepCancelable(base, exponentialBackoff(networkAttempts, time.Minute)); err != nil {
+				stop()
 				return nil, fmt.Errorf("goodcang[%s]: context done: %w", requestID, err)
 			}
 			continue
 		}
 		switch resp.StatusCode {
 		case http.StatusOK:
+			resp.Body = &cancelOnCloseBody{ReadCloser: resp.Body, cancel: joinCancel(cancel, stop)}
 			return resp, nil
 		case http.StatusForbidden, http.StatusTooManyRequests:
+			_ = resp.Body.Close()
+			cancel()
 			if rateLimitAttempts >= t.maxRateLimitRetries {
+				// 已关 body，返回无 body 的响应给上层转 APIError
+				resp.Body = io.NopCloser(http.NoBody)
+				stop()
 				return resp, nil
 			}
-			resp.Body.Close()
 			wait := waitRetryAfter(resp.Header.Get("Retry-After"), rateLimitAttempts)
 			rateLimitAttempts++
 			if err := sleepCancelable(base, wait); err != nil {
+				stop()
 				return nil, fmt.Errorf("goodcang[%s]: context done: %w", requestID, err)
 			}
 			continue
 		default:
+			resp.Body = &cancelOnCloseBody{ReadCloser: resp.Body, cancel: joinCancel(cancel, stop)}
 			return resp, nil
+		}
+	}
+}
+
+type cancelOnCloseBody struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+	once   sync.Once
+}
+
+func (b *cancelOnCloseBody) Close() error {
+	err := b.ReadCloser.Close()
+	b.once.Do(b.cancel)
+	return err
+}
+
+func joinCancel(fns ...context.CancelFunc) context.CancelFunc {
+	return func() {
+		for _, fn := range fns {
+			if fn != nil {
+				fn()
+			}
 		}
 	}
 }
