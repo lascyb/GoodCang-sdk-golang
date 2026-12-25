@@ -88,6 +88,7 @@ func (c *Client) DoRaw(ctx context.Context, path string, body []byte) ([]byte, e
 
 - `path`：文档中的调用路径，如 `/public_open/order/get_order_list`
 - `req`：`nil` / `[]byte` / `string` / `json.RawMessage` 或任意可 `json.Marshal` 的值
+- `DoRaw` 写入 `app-token` / `app-key`；默认 Transport 重试时也会带上这两个头
 - 若响应 JSON 含 `ask` 且不为 `Success`，`Do` 返回 `*BizError`
 
 ## 错误类型

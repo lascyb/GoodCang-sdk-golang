@@ -71,6 +71,26 @@ func asBiz(err error, target **BizError) bool {
 	return false
 }
 
+func TestDoRawAuthHeadersWithCustomHTTPClient(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("app-token") != "tok" || r.Header.Get("app-key") != "key" {
+			t.Errorf("missing auth headers: %v", r.Header)
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, `{"ask":"Success"}`)
+	}))
+	defer srv.Close()
+
+	hc := &http.Client{Transport: srv.Client().Transport}
+	c, err := NewClient("tok", "key", WithBaseURL(srv.URL), WithHTTPClient(hc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.DoRaw(context.Background(), "/public_open/inventory/get_product_inventory", []byte(`{"page":1}`)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestDoAPIError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "nope", http.StatusBadRequest)

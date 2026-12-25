@@ -46,6 +46,8 @@ func (c *Client) Do(ctx context.Context, path string, req, resp any) error {
 // DoRaw 以原始 JSON body 调用接口，返回原始响应体。
 func (c *Client) DoRaw(ctx context.Context, path string, body []byte) ([]byte, error) {
 	c.mu.RLock()
+	appToken := c.appToken
+	appKey := c.appKey
 	baseURL := c.baseURL
 	httpClient := c.httpClient
 	userAgent := c.userAgent
@@ -63,6 +65,8 @@ func (c *Client) DoRaw(ctx context.Context, path string, body []byte) ([]byte, e
 		return nil, fmt.Errorf("goodcang: build request: %w", err)
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("app-token", appToken)
+	httpReq.Header.Set("app-key", appKey)
 	httpReq.Header.Set("User-Agent", userAgent)
 	httpReq.GetBody = func() (io.ReadCloser, error) {
 		return io.NopCloser(bytes.NewReader(body)), nil
